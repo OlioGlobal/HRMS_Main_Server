@@ -90,9 +90,42 @@ const deleteHoliday = async (companyId, id) => {
 };
 
 // ─── Import from Nager.Date API ─────────────────────────────────────────────
+const GOOGLE_HOLIDAY_CALENDARS = {
+  IN: 'en.indian#holiday@group.v.calendar.google.com',
+  GB: 'en.uk#holiday@group.v.calendar.google.com',
+};
+
+const fetchGoogleHolidays = async (countryCode, year) => {
+  const calendarId = GOOGLE_HOLIDAY_CALENDARS[countryCode];
+  const key = process.env.GOOGLE_CALENDAR_API_KEY;
+  if (!calendarId || !key) {
+    throw new AppError(`No holiday data available for ${countryCode}. Please add holidays manually.`, 404);
+  }
+  const params = new URLSearchParams({
+    key, singleEvents: 'true', orderBy: 'startTime', maxResults: '250',
+    timeMin: `${year}-01-01T00:00:00Z`, timeMax: `${Number(year) + 1}-01-01T00:00:00Z`,
+  });
+  const response = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events?${params}`);
+  if (!response.ok) throw new AppError(`Failed to fetch holidays for ${countryCode}/${year}.`, 502);
+
+  const { items = [] } = await response.json();
+  return items.map((e) => ({
+    name: e.summary,
+    date: e.start.date,
+    type: (e.description || '').startsWith('Public holiday') ? 'national' : 'optional',
+    isOptional: false,
+    source: 'imported',
+    description: null,
+  }));
+};
+
 const fetchNagerHolidays = async (countryCode, year) => {
   const url = `https://date.nager.at/api/v3/PublicHolidays/${year}/${countryCode}`;
   const response = await fetch(url);
+  if (response.status === 204) return fetchGoogleHolidays(countryCode, year);
+  if (response.status === 404) {
+    throw new AppError('Country code not recognised. Use a 2-letter code, e.g. GB for the UK.', 404);
+  }
   if (!response.ok) throw new AppError(`Failed to fetch holidays for ${countryCode}/${year}.`, 502);
 
   const data = await response.json();
